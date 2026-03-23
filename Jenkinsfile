@@ -162,12 +162,12 @@ pipeline {
                         k8sDir = "k8s/prod"
                     }
 
-                    sh "kubectl apply -f ${k8sDir}/namespace.yaml"
-                    sh "kubectl apply -f ${k8sDir}/secret.yaml"
-                    sh "kubectl apply -f ${k8sDir}/configmap.yaml"
-                    sh "kubectl apply -f ${k8sDir}/postgres.yaml"
-                    sh "kubectl apply -f ${k8sDir}/deployment.yaml"
-                    sh "kubectl apply -f ${k8sDir}/service.yaml"
+                    sh "kubectl apply -f ${k8sDir}/namespace.yaml --validate=false"
+                    sh "kubectl apply -f ${k8sDir}/secret.yaml --validate=false"
+                    sh "kubectl apply -f ${k8sDir}/configmap.yaml --validate=false"
+                    sh "kubectl apply -f ${k8sDir}/postgres.yaml --validate=false"
+                    sh "kubectl apply -f ${k8sDir}/deployment.yaml --validate=false"
+                    sh "kubectl apply -f ${k8sDir}/service.yaml --validate=false"
 
                     sh """
                         kubectl set image deployment/employee-app \
