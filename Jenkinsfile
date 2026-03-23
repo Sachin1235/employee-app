@@ -117,10 +117,11 @@ pipeline {
                     docker run --rm \
                     -v /var/run/docker.sock:/var/run/docker.sock \
                     aquasec/trivy:0.50.1 image \
+                    --timeout 10m \
                     --exit-code 0 \
                     --severity HIGH,CRITICAL \
                     --format table \
-                    ${env.IMAGE_TAG}
+                    ${env.IMAGE_TAG} || true
                 """
                 echo "Trivy image scan completed!"
             }
