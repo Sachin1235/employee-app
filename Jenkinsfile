@@ -34,26 +34,26 @@ pipeline {
             }
         }
 
+        // ✅ BUILD FIRST (FIXED)
+        stage('Build') {
+            steps {
+                echo "========== STAGE: Build =========="
+                sh 'mvn clean compile'
+            }
+        }
+
+        // ✅ SONAR AFTER BUILD (FIXED)
         stage('SAST - SonarQube') {
             steps {
                 echo "========== STAGE: SAST - SonarQube =========="
                 withSonarQubeEnv('SonarQube') {
                     sh """
-                        mvn sonar:sonar \
+                        mvn org.sonarsource.scanner.maven:sonar-maven-plugin:4.0.0.4121:sonar \
                         -Dsonar.projectKey=${env.SONAR_PROJECT} \
-                        -Dsonar.projectName=${env.SONAR_PROJECT} \
-                        -Dsonar.java.binaries=target/classes
+                        -Dsonar.projectName=${env.SONAR_PROJECT}
                     """
                 }
                 echo "SonarQube scan completed!"
-            }
-        }
-
-        stage('Build') {
-            steps {
-                echo "========== STAGE: Build =========="
-                sh 'mvn clean package -DskipTests'
-                echo "Build SUCCESS"
             }
         }
 
@@ -67,6 +67,13 @@ pipeline {
                     junit allowEmptyResults: true,
                           testResults: '**/target/surefire-reports/*.xml'
                 }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                echo "========== STAGE: Package =========="
+                sh 'mvn package -DskipTests'
             }
         }
 
@@ -98,7 +105,6 @@ pipeline {
                     def latestTag = "${env.NEXUS_URL}/${env.IMAGE_NAME}:${params.ENVIRONMENT}-latest"
 
                     sh "docker build -t ${imageTag} -t ${latestTag} ."
-                    echo "Docker image built: ${imageTag}"
 
                     env.IMAGE_TAG  = imageTag
                     env.LATEST_TAG = latestTag
@@ -134,7 +140,6 @@ pipeline {
                         sh "echo ${NEXUS_PASS} | docker login ${env.NEXUS_URL} -u ${NEXUS_USER} --password-stdin"
                         sh "docker push ${env.IMAGE_TAG}"
                         sh "docker push ${env.LATEST_TAG}"
-                        echo "Image pushed to Nexus: ${env.IMAGE_TAG}"
                     }
                 }
             }
@@ -153,7 +158,7 @@ pipeline {
                     } else if (params.ENVIRONMENT == 'test') {
                         ns     = "${env.K8S_TEST_NS}"
                         k8sDir = "k8s/test"
-                    } else if (params.ENVIRONMENT == 'prod') {
+                    } else {
                         ns     = "${env.K8S_PROD_NS}"
                         k8sDir = "k8s/prod"
                     }
@@ -176,7 +181,6 @@ pipeline {
                         -n ${ns} \
                         --timeout=180s
                     """
-                    echo "Deployed to ${params.ENVIRONMENT} successfully!"
                 }
             }
         }
