@@ -38,3 +38,5 @@ k8s/prod/secret.yaml
 # Maven
 target/
 *.jar
+target/
+*.jar
