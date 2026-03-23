@@ -1,0 +1,47 @@
+version: "3.9"
+
+networks:
+  appnet:
+    driver: bridge
+
+volumes:
+  pgdata:
+
+services:
+
+  db:
+    image: postgres:15-alpine
+    container_name: employee-db
+    networks:
+      - appnet
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: employeedb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "employeedb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  app:
+    image: employee-app:v1
+    container_name: employee-app
+    networks:
+      - appnet
+    ports:
+      - "8090:8080"
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: employeedb
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped

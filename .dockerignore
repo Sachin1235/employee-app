@@ -1,0 +1,25 @@
+# Git
+.git
+.gitignore
+.gitattributes
+
+# Maven build output — we build INSIDE Docker, not outside
+target/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+
+# OS files
+.DS_Store
+
+# Docs
+*.md
+HELP.md
+
+# Logs
+*.log
+
+# Environment files — never in image
+.env
