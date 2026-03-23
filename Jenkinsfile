@@ -34,7 +34,6 @@ pipeline {
             }
         }
 
-        // ✅ BUILD FIRST (FIXED)
         stage('Build') {
             steps {
                 echo "========== STAGE: Build =========="
@@ -42,7 +41,6 @@ pipeline {
             }
         }
 
-        // ✅ SONAR AFTER BUILD (FIXED)
         stage('SAST - SonarQube') {
             steps {
                 echo "========== STAGE: SAST - SonarQube =========="
@@ -118,7 +116,7 @@ pipeline {
                 sh """
                     docker run --rm \
                     -v /var/run/docker.sock:/var/run/docker.sock \
-                    aquasec/trivy:latest image \
+                    aquasec/trivy:0.50.1 image \
                     --exit-code 0 \
                     --severity HIGH,CRITICAL \
                     --format table \
