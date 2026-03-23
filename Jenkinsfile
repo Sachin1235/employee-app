@@ -1,11 +1,21 @@
 pipeline {
     agent any
 
+    parameters {
+        choice(
+            name: 'ENVIRONMENT',
+            choices: ['dev', 'test', 'prod'],
+            description: 'Select deployment environment'
+        )
+    }
+
     environment {
         NEXUS_URL        = "localhost:8083"
         IMAGE_NAME       = "employee-app"
         NEXUS_CREDENTIAL = "nexus-credentials"
+        SONAR_PROJECT    = "employee-app"
         K8S_DEV_NS       = "dev"
+        K8S_TEST_NS      = "test"
         K8S_PROD_NS      = "prod"
     }
 
@@ -19,7 +29,23 @@ pipeline {
             steps {
                 echo "========== STAGE: Checkout =========="
                 echo "Branch: ${GIT_BRANCH}"
+                echo "Environment selected: ${params.ENVIRONMENT}"
                 checkout scm
+            }
+        }
+
+        stage('SAST - SonarQube') {
+            steps {
+                echo "========== STAGE: SAST - SonarQube =========="
+                withSonarQubeEnv('SonarQube') {
+                    sh """
+                        mvn sonar:sonar \
+                        -Dsonar.projectKey=${env.SONAR_PROJECT} \
+                        -Dsonar.projectName=${env.SONAR_PROJECT} \
+                        -Dsonar.java.binaries=target/classes
+                    """
+                }
+                echo "SonarQube scan completed!"
             }
         }
 
@@ -44,35 +70,59 @@ pipeline {
             }
         }
 
-        stage('Docker Build') {
-            when {
-                anyOf {
-                    branch 'main'
-                    branch 'dev'
-                }
+        stage('SCA - OWASP Dependency Check') {
+            steps {
+                echo "========== STAGE: SCA - OWASP Dependency Check =========="
+                sh """
+                    docker run --rm \
+                    -v \$(pwd):/src \
+                    -v \$(pwd)/owasp-report:/report \
+                    owasp/dependency-check:latest \
+                    --scan /src \
+                    --format HTML \
+                    --out /report \
+                    --project employee-app \
+                    --nvdApiKey no-key \
+                    --disableAssembly \
+                    || true
+                """
+                echo "OWASP Dependency Check completed!"
             }
+        }
+
+        stage('Docker Build') {
             steps {
                 echo "========== STAGE: Docker Build =========="
                 script {
-                    def imageTag = "${env.NEXUS_URL}/${env.IMAGE_NAME}:${GIT_BRANCH}-${BUILD_NUMBER}"
-                    def latestTag = "${env.NEXUS_URL}/${env.IMAGE_NAME}:${GIT_BRANCH}-latest"
+                    def imageTag  = "${env.NEXUS_URL}/${env.IMAGE_NAME}:${params.ENVIRONMENT}-${BUILD_NUMBER}"
+                    def latestTag = "${env.NEXUS_URL}/${env.IMAGE_NAME}:${params.ENVIRONMENT}-latest"
 
                     sh "docker build -t ${imageTag} -t ${latestTag} ."
                     echo "Docker image built: ${imageTag}"
-                    
-                    env.IMAGE_TAG   = imageTag
-                    env.LATEST_TAG  = latestTag
+
+                    env.IMAGE_TAG  = imageTag
+                    env.LATEST_TAG = latestTag
                 }
             }
         }
 
-        stage('Push to Nexus') {
-            when {
-                anyOf {
-                    branch 'main'
-                    branch 'dev'
-                }
+        stage('Image Scan - Trivy') {
+            steps {
+                echo "========== STAGE: Image Scan - Trivy =========="
+                sh """
+                    docker run --rm \
+                    -v /var/run/docker.sock:/var/run/docker.sock \
+                    aquasec/trivy:latest image \
+                    --exit-code 0 \
+                    --severity HIGH,CRITICAL \
+                    --format table \
+                    ${env.IMAGE_TAG}
+                """
+                echo "Trivy image scan completed!"
             }
+        }
+
+        stage('Push to Nexus') {
             steps {
                 echo "========== STAGE: Push to Nexus =========="
                 script {
@@ -90,62 +140,43 @@ pipeline {
             }
         }
 
-        stage('Deploy to Dev') {
-            when {
-                branch 'dev'
-            }
+        stage('Deploy to Kubernetes') {
             steps {
-                echo "========== STAGE: Deploy to DEV Kubernetes =========="
+                echo "========== STAGE: Deploy to ${params.ENVIRONMENT} =========="
                 script {
-                    sh "kubectl apply -f k8s/dev/namespace.yaml"
-                    sh "kubectl apply -f k8s/dev/secret.yaml"
-                    sh "kubectl apply -f k8s/dev/configmap.yaml"
-                    sh "kubectl apply -f k8s/dev/postgres.yaml"
-                    sh "kubectl apply -f k8s/dev/deployment.yaml"
-                    sh "kubectl apply -f k8s/dev/service.yaml"
+                    def ns = ""
+                    def k8sDir = ""
+
+                    if (params.ENVIRONMENT == 'dev') {
+                        ns     = "${env.K8S_DEV_NS}"
+                        k8sDir = "k8s/dev"
+                    } else if (params.ENVIRONMENT == 'test') {
+                        ns     = "${env.K8S_TEST_NS}"
+                        k8sDir = "k8s/test"
+                    } else if (params.ENVIRONMENT == 'prod') {
+                        ns     = "${env.K8S_PROD_NS}"
+                        k8sDir = "k8s/prod"
+                    }
+
+                    sh "kubectl apply -f ${k8sDir}/namespace.yaml"
+                    sh "kubectl apply -f ${k8sDir}/secret.yaml"
+                    sh "kubectl apply -f ${k8sDir}/configmap.yaml"
+                    sh "kubectl apply -f ${k8sDir}/postgres.yaml"
+                    sh "kubectl apply -f ${k8sDir}/deployment.yaml"
+                    sh "kubectl apply -f ${k8sDir}/service.yaml"
 
                     sh """
                         kubectl set image deployment/employee-app \
                         employee-app=${env.IMAGE_TAG} \
-                        -n ${env.K8S_DEV_NS}
+                        -n ${ns}
                     """
 
                     sh """
                         kubectl rollout status deployment/employee-app \
-                        -n ${env.K8S_DEV_NS} \
+                        -n ${ns} \
                         --timeout=180s
                     """
-                    echo "Deployed to DEV namespace successfully!"
-                }
-            }
-        }
-
-        stage('Deploy to Prod') {
-            when {
-                branch 'main'
-            }
-            steps {
-                echo "========== STAGE: Deploy to PROD Kubernetes =========="
-                script {
-                    sh "kubectl apply -f k8s/prod/namespace.yaml"
-                    sh "kubectl apply -f k8s/prod/secret.yaml"
-                    sh "kubectl apply -f k8s/prod/configmap.yaml"
-                    sh "kubectl apply -f k8s/prod/postgres.yaml"
-                    sh "kubectl apply -f k8s/prod/deployment.yaml"
-                    sh "kubectl apply -f k8s/prod/service.yaml"
-
-                    sh """
-                        kubectl set image deployment/employee-app \
-                        employee-app=${env.IMAGE_TAG} \
-                        -n ${env.K8S_PROD_NS}
-                    """
-
-                    sh """
-                        kubectl rollout status deployment/employee-app \
-                        -n ${env.K8S_PROD_NS} \
-                        --timeout=180s
-                    """
-                    echo "Deployed to PROD namespace successfully!"
+                    echo "Deployed to ${params.ENVIRONMENT} successfully!"
                 }
             }
         }
@@ -155,12 +186,12 @@ pipeline {
     post {
         success {
             echo "=========================================="
-            echo " PIPELINE SUCCESS - Branch: ${GIT_BRANCH}"
+            echo " PIPELINE SUCCESS - ENV: ${params.ENVIRONMENT}"
             echo "=========================================="
         }
         failure {
             echo "=========================================="
-            echo " PIPELINE FAILED - Branch: ${GIT_BRANCH}"
+            echo " PIPELINE FAILED - ENV: ${params.ENVIRONMENT}"
             echo "=========================================="
         }
         always {
